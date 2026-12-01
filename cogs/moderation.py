@@ -1,3 +1,4 @@
+import discord
 from discord.ext import commands
 import re
 
@@ -73,9 +74,13 @@ class Moderation(commands.Cog):
 
 
     @commands.Cog.listener()
-    async def on_message(self, message):
+    async def on_message(self, message: discord.Message):
         # print(ctx.guild.id)
         if message.author.bot:
+            return
+
+        # Make a DB for 'Tracking Servers'
+        if message.guild is None or message.guild.id == "873991280600956998":
             return
         
         if re.search(forbidden_words, message.content.lower()):
