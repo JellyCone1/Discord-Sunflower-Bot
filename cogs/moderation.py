@@ -80,7 +80,7 @@ class Moderation(commands.Cog):
             return
 
         # Make a DB for 'Tracking Servers'
-        if message.guild is None or message.guild.id == "873991280600956998":
+        if message.guild is None or message.guild.id in == 873991280600956998:
             return
         
         if re.search(forbidden_words, message.content.lower()):
