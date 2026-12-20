@@ -4,78 +4,40 @@ import os
 import discord
 from discord import app_commands
 from discord.ext import commands
-from dotenv import load_dotenv
-from google.cloud import translate_v3 as translate
 
+from utils.translation import Translator
 
 logger = logging.getLogger("discord")
-
-load_dotenv()
-PROJECT_ID = os.getenv("GCP_PROJECTID")
-if not PROJECT_ID:
-    raise RuntimeError("GCP_PROJECTID is missing from environment")
-LOCATION = "global"
-PARENT = f"projects/{PROJECT_ID}/locations/{LOCATION}"
-translation_client = translate.TranslationServiceAsyncClient()
-# logger.info("Cloud Translation parent: %s", PARENT)
-
-SUPPORTED_LANGUAGES: dict[str, str] | None = None
-
-async def translate_text(text: str, target_language: str):
-    """Translate Japanese text using Google Cloud Translation."""
-    
-    response = await translation_client.translate_text(
-        contents=[text], 
-        parent=PARENT, 
-        mime_type="text/plain",
-        target_language_code=target_language,
-    )
-
-    if not response.translations:
-        logger.error("Google Cloud returned no translations.")
-        raise ValueError("Google Cloud returned no translations.")
-
-    return response.translations[0]
-
-# Language Caching, fetch once and load valid LangCodes to memory
-# Check the docs below for a list of supported languages 
-# https://docs.cloud.google.com/translate/docs/list-supported-languages?utm_source=chatgpt.com&usertype=Advanced
-async def get_supported_languages() -> dict[str, str]:
-    global SUPPORTED_LANGUAGES
-
-    if SUPPORTED_LANGUAGES is None:
-        response = await translation_client.get_supported_languages(
-            parent= PARENT,
-            display_language_code= "en",
-        )
-
-        SUPPORTED_LANGUAGES = {
-            language.language_code.lower(): language.display_name
-            for language in response.languages
-            if language.support_target
-        }
-
-    return SUPPORTED_LANGUAGES
 
 
 class TranslationService(commands.Cog):
     def __init__(self, bot: commands.Bot) -> None:
         self.bot = bot
 
+        project_id = os.getenv("GCP_PROJECTID")
+        if not project_id:
+            raise RuntimeError("GCP_PROJECTID is missing from environment")
+        self.translator = Translator(project_id)
+
     @commands.Cog.listener()
     async def on_ready(self) -> None:
         print(f"{__name__} is online!")
 
-
-    @app_commands.command(name='translate', description='Translate text using Google Cloud Translation')
-    @app_commands.describe(text="Text to translate", target_language="Target language (e.g. en, ja, fr)")
-    async def translate(self, interaction: discord.Interaction, text: str, target_language: str = 'en'):
+    @app_commands.command(
+        name="translate", description="Translate text using Google Cloud Translation"
+    )
+    @app_commands.describe(
+        text="Text to translate", target_language="Target language (e.g. en, ja, fr)"
+    )
+    async def translate(
+        self, interaction: discord.Interaction, text: str, target_language: str = "en"
+    ):
         GOOGLE_TRANSLATE_LOGO = "https://upload.wikimedia.org/wikipedia/commons/d/db/Google_Translate_Icon.png?utm_source=commons.wikimedia.org&utm_campaign=index&utm_content=original"
         target_language = target_language.lower()
         await interaction.response.defer(thinking=True)
-        
+
         try:
-            supported_languages = await get_supported_languages()
+            supported_languages = await self.translator.get_supported_languages()
 
             if target_language not in supported_languages:
                 logger.warning(f"Unsupported language code: {target_language}")
@@ -85,14 +47,14 @@ class TranslationService(commands.Cog):
                 )
                 return
 
-            result = await translate_text(text, target_language)
+            result = await self.translator.translate_text(text, target_language)
             translated_text = result.translated_text
 
             source_code = result.detected_language_code.lower()
 
             # Use the supported-language list for display names.
-            src = SUPPORTED_LANGUAGES.get(source_code, source_code)
-            dest = SUPPORTED_LANGUAGES.get(target_language, target_language)
+            src = supported_languages.get(source_code, source_code)
+            dest = supported_languages.get(target_language, target_language)
 
             logger.info(
                 "Translation completed: %s -> %s",
@@ -101,10 +63,7 @@ class TranslationService(commands.Cog):
             )
 
             embed = discord.Embed(
-                title=(
-                    f"Translated from {src.capitalize()} "
-                    f"to {dest.capitalize()}"
-                ),
+                title=(f"Translated from {src.capitalize()} to {dest.capitalize()}"),
             )
 
             embed.add_field(
@@ -134,7 +93,6 @@ class TranslationService(commands.Cog):
                 ephemeral=True,
             )
 
-
     @commands.command(name="qt")
     async def quick_translate(self, ctx: commands.Context, target_language: str = "en") -> None:
         """Translate the text of the message this command replies to."""
@@ -159,12 +117,12 @@ class TranslationService(commands.Cog):
         target_language = target_language.strip().lower()
 
         try:
-            supported_languages = await get_supported_languages()
+            supported_languages = await self.translator.get_supported_languages()
             if target_language not in supported_languages:
                 await ctx.send(f"❌ `{target_language}` is not a supported language code.")
                 return
 
-            result = await translate_text(message.content, target_language)
+            result = await self.translator.translate_text(message.content, target_language)
         except Exception:
             logger.exception("Google Cloud quick translation failed")
             await ctx.send("❌ Translation failed. Please try again later.")
@@ -185,7 +143,7 @@ class TranslationService(commands.Cog):
 
         for start in range(first_chunk_size, len(translated_text), 2000):
             await ctx.send(
-                translated_text[start:start + 2000],
+                translated_text[start : start + 2000],
                 allowed_mentions=discord.AllowedMentions.none(),
             )
 
